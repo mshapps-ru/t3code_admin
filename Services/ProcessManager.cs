@@ -33,7 +33,7 @@ public class ProcessManager : IProcessManager
 
         var startInfo = new ProcessStartInfo
         {
-            FileName = "t3",
+            FileName = "C:\\Users\\dimm-\\AppData\\Local\\pi-node\\current\\t3.cmd",
             Arguments = "--host 0.0.0.0 --port 65111",
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -99,7 +99,7 @@ public class ProcessManager : IProcessManager
 
         var startInfo = new ProcessStartInfo
         {
-            FileName = "npm",
+            FileName = "C:\\Users\\dimm-\\AppData\\Local\\pi-node\\current\\npm.cmd",
             Arguments = "install -g t3@latest",
             RedirectStandardOutput = true,
             RedirectStandardError = true,
