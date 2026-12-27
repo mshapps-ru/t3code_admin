@@ -28,6 +28,7 @@ public sealed class AdminHttpService : BackgroundService
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         await _config.LoadAsync(stoppingToken);
+        _log.LogInformation("[shutdown] ExecuteAsync started");
 
         try
         {
@@ -59,8 +60,16 @@ public sealed class AdminHttpService : BackgroundService
         }
         finally
         {
+            _log.LogInformation("[shutdown] ExecuteAsync finally");
             StopCurrentServer();
         }
+    }
+
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        _log.LogInformation("[shutdown] AdminHttpService.StopAsync started");
+        await base.StopAsync(cancellationToken);
+        _log.LogInformation("[shutdown] AdminHttpService.StopAsync done");
     }
 
     /// <summary>

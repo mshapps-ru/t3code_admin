@@ -10,7 +10,12 @@ using T3CodeAdmin.Services;
 // ---- Минимальный HTTP-сервер: DI + логирование без ASP.NET Core / Kestrel ----
 var builder = Host.CreateApplicationBuilder(args);
 
-builder.Logging.AddConsole();
+// Приложение оконное (WinExe): консоли нет — логи всегда пишем в файл рядом с exe,
+// в консоль только если она реально существует (например, запуск из отладчика).
+FileLog.Init();
+ConsoleLog.Sink = FileLog.Write;
+if (ConsoleLog.HasConsole) builder.Logging.AddConsole();
+builder.Logging.AddProvider(new FileLoggerProvider());
 
 builder.Services.AddSingleton<IConfigService, ConfigService>();
 builder.Services.AddSingleton<IAuthService, AuthService>();
@@ -38,7 +43,44 @@ router.OnPortChanged += port =>
 
 // Порт из config.json (или дефолт 7779). Читаем вручную, т.к. GetInt32 недоступен в этой среде.
 var port = ReadConfigPort();
-Console.WriteLine($"T3CodeAdmin запущен. Порт админки: {port}.");
+ConsoleLog.Write($"T3CodeAdmin запущен. Порт админки: {port}.");
+
+// При любом выходе из хоста (Exit из трея, Ctrl+C, закрытие консоли) останавливаем t3,
+// чтобы не оставлять сироту, занимающую порт.
+var lifetime = sp.GetRequiredService<IHostApplicationLifetime>();
+lifetime.ApplicationStopping.Register(() =>
+{
+    // StopT3Async — асинхронный; колбэк может выполняться на STA-потоке с WinForms-циклом сообщений,
+    // где прямой GetResult() вешает навсегда (отложенные продолжения уйдут в непрокачиваемый цикл сообщений).
+    // Поэтому исполняем остановку в пуле потоков и ждём её по событию с таймаутом.
+    using var done = new ManualResetEventSlim(false);
+    ConsoleLog.Write("[shutdown] hook start");
+    ThreadPool.QueueUserWorkItem(_ =>
+    {
+        try
+        {
+            sp.GetRequiredService<IProcessManager>().StopT3Async().GetAwaiter().GetResult();
+        }
+        catch (Exception)
+        {
+            // best effort: не мешаем завершению приложения
+        }
+        finally
+        {
+            ConsoleLog.Write("[shutdown] hook: t3 stopped");
+            done.Set();
+        }
+    });
+    done.Wait(TimeSpan.FromSeconds(5));
+    ConsoleLog.Write("[shutdown] hook done");
+});
+
+// Значок в системном трее (возле часов): меню «Настройки» / «Выход».
+SystemTrayManager.Start(lifetime, sp.GetRequiredService<IConfigService>());
+
+// --tray-settings — сразу открыть окно настроек трея (пригодится, если значок спрятан в overflow).
+if (Array.Exists(args, a => a == "--tray-settings"))
+    SystemTrayManager.RequestOpenSettings();
 
 // Живой цикл хоста (консоль + Ctrl+C / SIGINT).
 await host.RunAsync();

@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using Microsoft.Extensions.Logging;
+using T3CodeAdmin.Services;
 
 namespace T3CodeAdmin.Server;
 
@@ -71,6 +72,11 @@ public sealed class HttpServer : IDisposable
     private TcpListener? _listener;
     private CancellationTokenSource? _cts;
 
+    /// <summary>Живые соединения: при остановке закрываем их, иначе простаивающий
+    /// keep-alive навсегда виснет на синхронном Read и блокирует завершение сервера.</summary>
+    private readonly List<TcpClient> _clients = new();
+    private readonly object _clientsLock = new();
+
     /// <summary>Делегат обработки "приложенийых" запросов (не static-файлов).</summary>
     public Func<HttpRequest, HttpResponse>? OnRequest { get; set; }
 
@@ -105,6 +111,20 @@ public sealed class HttpServer : IDisposable
         _listener = listener;
         _log.LogInformation("HTTP-сервер слушает {Address}:{Port}", _address, _port);
 
+        // При отмене токена рывком закрываем listener и живые соединения:
+        // иначе AcceptTcpClient и простаивающие keep-alive Read навсегда заблокируют остановку.
+        using var cancelReg = cancellationToken.Register(() =>
+        {
+            try { listener.Stop(); } catch { /* ignore */ }
+            lock (_clientsLock)
+            {
+                foreach (var c in _clients)
+                {
+                    try { c.Close(); } catch { /* ignore */ }
+                }
+            }
+        });
+
         var tasks = new List<Task>();
         while (!_cts.IsCancellationRequested)
         {
@@ -120,10 +140,13 @@ public sealed class HttpServer : IDisposable
             catch (ObjectDisposedException) { break; }
 
             var t = Task.Run(() => HandleConnection(client!, _cts.Token));
+            lock (_clientsLock) _clients.Add(client!);
             tasks.Add(t);
         }
 
+        _log.LogInformation("[shutdown] accept loop exited, waiting {N} connection tasks", tasks.Count);
         foreach (var t in tasks) t.GetAwaiter().GetResult();
+        _log.LogInformation("[shutdown] all connection tasks done");
         _log.LogInformation("HTTP-сервер остановлен");
     }
 
@@ -160,6 +183,7 @@ public sealed class HttpServer : IDisposable
         }
         finally
         {
+            lock (_clientsLock) _clients.Remove(client);
             client.Dispose();
         }
     }
@@ -245,8 +269,7 @@ public sealed class HttpServer : IDisposable
             }
         }
 
-        System.Console.Out.WriteLine("DBG REQ " + request.Method + " " + request.Path + " bodylen=" + buffer.Length);
-        System.Console.Out.Flush();
+        ConsoleLog.WriteConsoleOnly("DBG REQ " + request.Method + " " + request.Path + " bodylen=" + buffer.Length);
         request.Body = Encoding.UTF8.GetString(buffer.ToArray()[(4 + crlfIndex)..]);
         return request;
     }
@@ -280,6 +303,15 @@ public sealed class HttpServer : IDisposable
     {
         _cts?.Cancel();
         try { _listener?.Stop(); } catch { /* ignore */ }
+        // Разрывает живые соединения, чтобы простаивающие Read не держали остановку.
+        lock (_clientsLock)
+        {
+            foreach (var c in _clients)
+            {
+                try { c.Close(); } catch { /* ignore */ }
+            }
+            _clients.Clear();
+        }
         _cts?.Dispose();
     }
 }
