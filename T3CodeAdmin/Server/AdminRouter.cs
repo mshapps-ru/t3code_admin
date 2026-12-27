@@ -59,12 +59,16 @@ public sealed class AdminRouter
 
         switch (request.Method + " " + path)
         {
-            case "GET /api/status":   return HttpResponse.Json(200, new { _process.CurrentStatus().Running, _process.CurrentStatus().Pid });
+            // Имена свойств в нижнем регистре — JS на фронте читает data.running/data.pid.
+            case "GET /api/status":   return HttpResponse.Json(200, new { running = _process.CurrentStatus().Running, pid = _process.CurrentStatus().Pid });
             case "POST /api/logout":  _auth.InvalidateToken(GetCookieToken(request)); return HttpResponse.Redirect("/login");
             case "POST /api/start":   return HttpResponse.Json(200, Run(() => _process.StartT3Async()));
             case "POST /api/stop":    return HttpResponse.Json(200, Run(() => _process.StopT3Async()));
             case "POST /api/update":  return HttpResponse.Json(200, Run(() => _process.RunNpmUpdateAsync()));
-            case "GET /api/config":   return HttpResponse.Json(200, new { _config.Current.Auth.Username, Port = _config.Current.Server.Port });
+            // Имена свойств в нижнем регистре — JS на фронте читает data.username/data.port.
+            case "GET /api/config":   return HttpResponse.Json(200, new { username = _config.Current.Auth.Username, port = _config.Current.Server.Port });
+            case "GET /api/config/file":  return HttpResponse.Json(200, new { content = await _config.ReadRawAsync() });
+            case "POST /api/config/file": return await HandleSaveConfigFile(request);
             case "GET /api/log":      return HttpResponse.Json(200, _process.GetRecentLogs());
             case "POST /api/settings/save": return await HandleSaveSettings(request);
             case "POST /api/server/port":  return await HandleSetPort(request);
@@ -137,6 +141,51 @@ public sealed class AdminRouter
             _log.LogError(ex, "Ошибка сохранения настроек");
             return HttpResponse.Json(500, new { error = ex.Message });
         }
+    }
+
+    // ---- Редактор config.json (вкладка Settings) ----
+
+    private async Task<HttpResponse> HandleSaveConfigFile(HttpRequest request)
+    {
+        string content;
+        try
+        {
+            using var doc = JsonDocument.Parse(request.Body);
+            content = doc.RootElement.TryGetProperty("content", out var c) ? c.GetString() ?? "" : "";
+        }
+        catch (Exception)
+        {
+            return HttpResponse.Json(400, new { error = "invalid request body" });
+        }
+
+        if (string.IsNullOrWhiteSpace(content))
+            return HttpResponse.Json(400, new { error = "файл конфигурации не может быть пустым" });
+
+        var oldPort = _config.Current.Server.Port;
+        try
+        {
+            await _config.ReplaceAsync(content);
+        }
+        catch (ConfigValidationException ex)
+        {
+            _log.LogWarning("config.json не сохранён, ошибка валидации: {Msg}", ex.Message);
+            return HttpResponse.Json(400, new { error = ex.Message });
+        }
+        catch (Exception ex)
+        {
+            _log.LogError(ex, "Ошибка записи config.json");
+            return HttpResponse.Json(500, new { error = ex.Message });
+        }
+
+        var newPort = _config.Current.Server.Port;
+        if (newPort != oldPort)
+        {
+            // Порт сервера изменился — пересобрать HTTP-сервер на новом порту.
+            OnPortChanged?.Invoke(newPort);
+            return HttpResponse.Json(200, new { ok = true, username = _config.Current.Auth.Username, port = newPort, restarted = true });
+        }
+
+        return HttpResponse.Json(200, new { ok = true, username = _config.Current.Auth.Username, port = newPort, restarted = false });
     }
 
     // ---- Порт / перезапуск сервера ----

@@ -18,7 +18,10 @@ builder.Services.AddSingleton<IProcessManager, ProcessManager>();
 // Роутер регистрируем как синглтон: и Program.cs создаёт экземпляр для событий,
 // и AdminHttpService получает тот же объект через DI.
 builder.Services.AddSingleton<AdminRouter>();
-builder.Services.AddHostedService<AdminHttpService>();
+// AdminHttpService регистрируем как конкретный синглтон, чтобы его можно было
+// резолвить по типу (нужно для RestartOnPortChanged при смене порта).
+builder.Services.AddSingleton<AdminHttpService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<AdminHttpService>());
 
 // Собираем хост до создания роутера: так получаем логгер и сервисы из провайдера.
 var host = builder.Build();

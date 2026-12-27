@@ -6,6 +6,10 @@
   "Server": {
     "Port": 7779
   },
+  "T3": {
+    "Port": 65110,
+    "OpenBrowser": false
+  },
   "T3Process": {
     "Pid": 0,
     "IsRunning": false

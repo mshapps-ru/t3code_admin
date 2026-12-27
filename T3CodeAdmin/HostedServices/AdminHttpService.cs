@@ -63,15 +63,16 @@ public sealed class AdminHttpService : BackgroundService
         }
     }
 
-    /// <summary>Вызывается роутером при смене порта: останавливает и пересобирает сервер.</summary>
+    /// <summary>
+    /// Вызывается роутером при смене порта: останавливает текущий сервер.
+    /// Основной цикл ExecuteAsync увидит завершение StartAsync и сам поднимет
+    /// сервер на новом порту (его читает из config на каждой итерации).
+    /// Блокировать поток запроса стартовать новый сервер здесь нельзя.
+    /// </summary>
     public void RestartOnPortChanged(int newPort)
     {
-        _log.LogInformation("Перезапуск HTTP-сервера на новом порту {Port}", newPort);
+        _log.LogInformation("Смена порта: останавливаю сервер, новый порт {Port}", newPort);
         StopCurrentServer();
-        var srv = new HttpServer(_logFactory.CreateLogger<HttpServer>(), System.Net.IPAddress.Any, newPort);
-        srv.OnRequest = req => _router.Handle(req).GetAwaiter().GetResult();
-        _server = srv;
-        srv.StartAsync(CancellationToken.None).GetAwaiter().GetResult();
     }
 
     private void StopCurrentServer()

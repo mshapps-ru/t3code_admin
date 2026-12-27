@@ -70,7 +70,6 @@ public sealed class HttpServer : IDisposable
     private readonly int _port;
     private TcpListener? _listener;
     private CancellationTokenSource? _cts;
-    private readonly Dictionary<string, string> Headers = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Делегат обработки "приложенийых" запросов (не static-файлов).</summary>
     public Func<HttpRequest, HttpResponse>? OnRequest { get; set; }
@@ -170,6 +169,9 @@ public sealed class HttpServer : IDisposable
     {
         var buffer = new MemoryStream();
         var headerDone = false;
+        // Заголовки — локальные для каждого запроса: общий словарь между потоками
+        // соединений ломался при конкурентной записи (зависание на чтении запроса).
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         // Буфер чтения обязан быть ненулевого размера:
         // stream.Read(buf, 0, 0) всегда возвращает 0, что ломало приём запросов.
         byte[] lineBuf = new byte[8192];
@@ -194,11 +196,13 @@ public sealed class HttpServer : IDisposable
             if (!headerDone && crlf >= 0)
             {
                 headerDone = true;
-                ParseHeaders(text.Substring(0, crlf));
+                ParseHeaders(text.Substring(0, crlf), headers);
                 // Читаем тело по Content-Length.
-                if (long.TryParse(GetHeader("Content-Length"), out var len) && len > 0)
+                if (long.TryParse(GetHeader(headers, "Content-Length"), out var len) && len > 0)
                 {
-                    while (buffer.Length < len + 4)
+                    // Тело начинается после заголовков (crlfIndex + 4 байт на \r\n\r\n):
+                    // условие len + 4 обрезало бы тело при длинных заголовках.
+                    while (buffer.Length < crlf + 4 + len)
                     {
                         int r2;
                         try { r2 = stream.Read(lineBuf, 0, lineBuf.Length); }
@@ -247,7 +251,7 @@ public sealed class HttpServer : IDisposable
         return request;
     }
 
-    private void ParseHeaders(string headerText)
+    private static void ParseHeaders(string headerText, Dictionary<string, string> headers)
     {
         var lines = headerText.Split('\n');
         foreach (var line in lines)
@@ -257,13 +261,13 @@ public sealed class HttpServer : IDisposable
             {
                 var key = line.Substring(0, idx).Trim();
                 var val = line.Substring(idx + 1).Trim();
-                Headers[key] = val;
+                headers[key] = val;
             }
         }
     }
 
-    private string GetHeader(string name) =>
-        Headers.TryGetValue(name, out var v) ? v : "";
+    private static string GetHeader(Dictionary<string, string> headers, string name) =>
+        headers.TryGetValue(name, out var v) ? v : "";
 
     /// <summary>Декодирует URL-путь (percent-decoding).</summary>
     private static string DecodePath(string path)

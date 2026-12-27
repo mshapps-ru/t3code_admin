@@ -1,8 +1,56 @@
-// Вкладка Settings — настройки авторизации и порта.
+// Вкладка Settings — редактор config.json, настройки авторизации и порта.
 document.addEventListener('DOMContentLoaded', async () => {
   const usernameInput = document.getElementById('usernameInput');
   const passwordInput = document.getElementById('passwordInput');
   const portInput = document.getElementById('portInput');
+  const configEditor = document.getElementById('configEditor');
+
+  // ---- Редактор config.json ----
+
+  async function loadConfigFile() {
+    try {
+      const res = await api.get('/api/config/file');
+      if (res.ok && res.json) {
+        const data = await res.json();
+        configEditor.value = data.content ?? '';
+      } else {
+        alert('Не удалось загрузить config.json: ' + res.status);
+      }
+    } catch {
+      alert('Ошибка подключения к серверу');
+    }
+  }
+
+  async function saveConfigFile() {
+    const content = configEditor.value;
+    if (!content.trim()) {
+      alert('Файл конфигурации не может быть пустым');
+      return;
+    }
+    try {
+      const res = await api.post('/api/config/file', { content });
+      const data = await safeJson(res);
+      if (res.ok && data && data.ok) {
+        // Синхронизируем устаревшие формы на этой же вкладке.
+        if (typeof data.username === 'string') usernameInput.value = data.username;
+        if (data.port > 0) portInput.value = data.port;
+        if (data.restarted) {
+          alert(`config.json сохранён. Сервер перезапущен на порту ${data.port}. Перехожу...`);
+          window.location.href = `http://localhost:${data.port}/`;
+        } else {
+          alert('config.json сохранён');
+        }
+      } else {
+        alert('Ошибка сохранения config.json: ' + ((data && data.error) || res.status));
+      }
+    } catch {
+      alert('Ошибка подключения к серверу');
+    }
+  }
+
+  document.getElementById('saveConfigBtn').addEventListener('click', saveConfigFile);
+  document.getElementById('reloadConfigBtn').addEventListener('click', loadConfigFile);
+  loadConfigFile();
 
   // Загрузка текущих значений (если доступны).
   try {

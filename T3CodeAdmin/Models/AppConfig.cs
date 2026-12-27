@@ -7,7 +7,21 @@ public sealed class AppConfig
 {
     public AuthConfig Auth { get; set; } = new();
     public ServerConfig Server { get; set; } = new();
+    public T3Config T3 { get; set; } = new();
     public T3ProcessConfig T3Process { get; set; } = new();
+}
+
+/// <summary>Настройки процесса t3.</summary>
+public sealed class T3Config
+{
+    /// <summary>Порт, на котором запускается t3. По умолчанию 65110.</summary>
+    public int Port { get; set; } = 65110;
+
+    /// <summary>
+    /// Разрешать ли t3 автоматически открывать дефолтный браузер с pairing-URL при старте.
+    /// По умолчанию false — браузер не открывается (передаётся флаг --no-browser).
+    /// </summary>
+    public bool OpenBrowser { get; set; } = false;
 }
 
 /// <summary>Настройки HTTP-сервера админки.</summary>

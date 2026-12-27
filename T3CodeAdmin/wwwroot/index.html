@@ -37,6 +37,16 @@
 
     <!-- Вкладка Settings -->
     <section id="tab-settings" class="panel">
+      <div class="settings-card settings-card-wide">
+        <h2>config.json</h2>
+        <p class="muted">Полный файл конфигурации. Изменение server.port перезапустит сервер админки на новом порту.</p>
+        <textarea id="configEditor" class="codearea" rows="18" spellcheck="false"></textarea>
+        <div class="btn-row">
+          <button id="reloadConfigBtn" class="btn">Обновить из файла</button>
+          <button id="saveConfigBtn" class="btn btn-primary">Сохранить config.json</button>
+        </div>
+      </div>
+
       <div class="settings-card">
         <h2>Настройки авторизации</h2>
         <label>Имя пользователя

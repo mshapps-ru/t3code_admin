@@ -38,29 +38,52 @@ public sealed class ProcessManager : IProcessManager
 
     public ProcessControlResult CurrentStatus()
     {
+        Process? proc;
+        lock (_lock) proc = _t3Process;
+
         var result = new ProcessControlResult();
-        result.Running = _t3Process != null && !_t3Process.HasExited;
-        result.Pid = _t3Process?.Id ?? _config.Current.T3Process.Pid;
+        if (proc != null)
+        {
+            try
+            {
+                result.Running = !proc.HasExited;
+                result.Pid = proc.Id;
+            }
+            catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException)
+            {
+                // Процесс успели удалить/он уже завершён — считаем не запущенным.
+            }
+        }
+        if (!result.Running) result.Pid = 0; // не показываем устаревший PID остановленного процесса
         return result;
     }
 
-    /// <summary>Запуск: t3 --host 0.0.0.0 --port 65110</summary>
+    /// <summary>Запуск: t3 --host 0.0.0.0 --port &lt;T3.Port из config.json&gt; --no-browser</summary>
     public async Task<ProcessControlResult> StartT3Async(CancellationToken ct = default)
     {
         if (_t3Process != null && !_t3Process.HasExited)
             return new ProcessControlResult { Running = true, Pid = _t3Process.Id };
 
         var cfg = _config.Current;
+        var port = cfg.T3.Port;
+        // OpenBrowser=false (по умолчанию) => передаём --no-browser:
+        // t3 не открывает дефолтный браузер с pairing-URL.
+        var noBrowserFlag = cfg.T3.OpenBrowser ? "" : " --no-browser";
+        var t3Args = $"--host 0.0.0.0 --port {port}{noBrowserFlag}";
         try
         {
-            var psi = CreateShellStartInfo("t3", "--host 0.0.0.0 --port 65110");
+            var psi = CreateShellStartInfo("t3", t3Args);
 
-            _log.LogInformation("Запуск процесса: t3 --host 0.0.0.0 --port 65110");
+            _log.LogInformation("Запуск процесса: t3 {Args}", t3Args);
             var proc = Process.Start(psi)!;
 
             lock (_lock)
             {
                 _t3Process = proc;
+                // Сбрасываем флаги конца потоков: иначе после предыдущего запуска
+                // весь вывод нового процесса помечается как "конец stdout".
+                _outEnd = false;
+                _errEnd = false;
                 proc.OutputDataReceived += OnOutput;
                 proc.ErrorDataReceived += OnError;
                 proc.Exited += OnExited;
@@ -71,7 +94,7 @@ public sealed class ProcessManager : IProcessManager
             cfg.T3Process.Pid = proc.Id;
             cfg.T3Process.IsRunning = true;
             await _config.SaveAsync(ct);
-            AddLog($"[INFO] t3 запущен (PID={proc.Id})");
+            AddLog($"[INFO] Запущено: t3 {t3Args} (PID={proc.Id})");
             return new ProcessControlResult { Running = true, Pid = proc.Id };
         }
         catch (Exception ex)
@@ -91,11 +114,32 @@ public sealed class ProcessManager : IProcessManager
         {
             try
             {
-                using var target = Process.GetProcessById(pid);
-                if (!target.HasExited)
+                if (OperatingSystem.IsWindows())
                 {
-                    target.Kill();
-                    await target.WaitForExitAsync(ct);
+                    // t3 запускается через обёртку cmd.exe: если убить только её,
+                    // дочерний t3.exe переживёт остановку. Убиваем всё дерево процессов.
+                    using var tk = Process.Start(new ProcessStartInfo("taskkill", $"/F /T /PID {pid}")
+                    {
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                    })!;
+                    await tk.StandardOutput.ReadToEndAsync(ct);
+                    await tk.StandardError.ReadToEndAsync(ct);
+                    await tk.WaitForExitAsync(ct);
+                    // taskkill возвращает 128, если процесс уже не найден — это не ошибка.
+                    if (tk.ExitCode != 0 && tk.ExitCode != 128)
+                        _log.LogWarning("taskkill вернул код {Code} для PID={Pid}", tk.ExitCode, pid);
+                }
+                else
+                {
+                    using var target = Process.GetProcessById(pid);
+                    if (!target.HasExited)
+                    {
+                        target.Kill();
+                        await target.WaitForExitAsync(ct);
+                    }
                 }
             }
             catch (ArgumentException)
@@ -113,11 +157,15 @@ public sealed class ProcessManager : IProcessManager
 
         lock (_lock)
         {
-            _t3Process?.Dispose();
+            var proc = _t3Process;
             _t3Process = null;
-            _t3Process?.OutputDataReceived -= OnOutput;
-            _t3Process?.ErrorDataReceived -= OnError;
-            _t3Process?.Exited -= OnExited;
+            if (proc != null)
+            {
+                proc.OutputDataReceived -= OnOutput;
+                proc.ErrorDataReceived -= OnError;
+                proc.Exited -= OnExited;
+                try { proc.Dispose(); } catch { /* уже освобождён в OnExited */ }
+            }
         }
 
         var cfg = _config.Current;
@@ -139,15 +187,26 @@ public sealed class ProcessManager : IProcessManager
             var psi = CreateShellStartInfo("npm", "install -g t3@latest");
 
             using var proc = Process.Start(psi)!;
+            // Флаги конца потоков — локальные для этого процесса (не общие с t3).
+            var npmOutEnd = false;
+            var npmErrEnd = false;
             proc.OutputDataReceived += (s, e) =>
             {
-                if (!_outEnd && e != null && e.Data != null) AddLog($"[NPM-OUT] {e.Data}");
-                else if (_outEnd || e?.Data == null) { _outEnd = true; AddLog("[NPM-OUT] --- конец stdout ---"); }
+                if (e?.Data == null)
+                {
+                    if (!npmOutEnd) { npmOutEnd = true; AddLog("[NPM-OUT] --- конец stdout ---"); }
+                    return;
+                }
+                AddLog($"[NPM-OUT] {e.Data}");
             };
             proc.ErrorDataReceived += (s, e) =>
             {
-                if (!_errEnd && e != null && e.Data != null) AddLog($"[NPM-ERR] {e.Data}");
-                else if (_errEnd || e?.Data == null) { _errEnd = true; AddLog("[NPM-ERR] --- конец stderr ---"); }
+                if (e?.Data == null)
+                {
+                    if (!npmErrEnd) { npmErrEnd = true; AddLog("[NPM-ERR] --- конец stderr ---"); }
+                    return;
+                }
+                AddLog($"[NPM-ERR] {e.Data}");
             };
             proc.BeginOutputReadLine();
             proc.BeginErrorReadLine();
@@ -199,23 +258,37 @@ public sealed class ProcessManager : IProcessManager
 
     private void OnOutput(object? sender, DataReceivedEventArgs e)
     {
-        if (!_outEnd && e.Data != null) AddLog($"[STDOUT] {e.Data}");
-        else if (_outEnd || e?.Data == null) { _outEnd = true; AddLog("[STDOUT] --- конец stdout ---"); }
+        // e.Data == null — сигнал конца потока (приходит один раз).
+        if (e?.Data == null)
+        {
+            if (!_outEnd) { _outEnd = true; AddLog("[STDOUT] --- конец stdout ---"); }
+            return;
+        }
+        AddLog($"[STDOUT] {e.Data}");
     }
 
     private void OnError(object? sender, DataReceivedEventArgs e)
     {
-        if (!_errEnd && e.Data != null) AddLog($"[STDERR] {e.Data}");
-        else if (_errEnd || e?.Data == null) { _errEnd = true; AddLog("[STDERR] --- конец stderr ---"); }
+        if (e?.Data == null)
+        {
+            if (!_errEnd) { _errEnd = true; AddLog("[STDERR] --- конец stderr ---"); }
+            return;
+        }
+        AddLog($"[STDERR] {e.Data}");
     }
 
     private void OnExited(object? sender, EventArgs e)
     {
         var proc = _t3Process;
+        int? exitCode = null;
         lock (_lock)
         {
             if (proc != null && ReferenceEquals(proc, _t3Process))
             {
+                // ExitCode читаем ДО Dispose: после Dispose чтение свойства бросает исключение.
+                try { exitCode = proc.ExitCode; }
+                catch (Exception ex) { _log.LogDebug(ex, "Не удалось прочитать ExitCode процесса t3"); }
+
                 proc.OutputDataReceived -= OnOutput;
                 proc.ErrorDataReceived -= OnError;
                 proc.Exited -= OnExited;
@@ -223,7 +296,11 @@ public sealed class ProcessManager : IProcessManager
                 _t3Process = null;
             }
         }
-        AddLog($"[INFO] t3 завершился (код={proc?.ExitCode})");
+        AddLog($"[INFO] t3 завершился (код={exitCode})");
+
+        // Держим состояние в памяти согласованным: процесс больше не запущен.
+        _config.Current.T3Process.Pid = 0;
+        _config.Current.T3Process.IsRunning = false;
     }
 
     private void AddLog(string line)
