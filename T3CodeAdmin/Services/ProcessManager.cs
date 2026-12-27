@@ -44,7 +44,7 @@ public sealed class ProcessManager : IProcessManager
         return result;
     }
 
-    /// <summary>Запуск: t3 --host 0.0.0.0 --port 65111</summary>
+    /// <summary>Запуск: t3 --host 0.0.0.0 --port 65110</summary>
     public async Task<ProcessControlResult> StartT3Async(CancellationToken ct = default)
     {
         if (_t3Process != null && !_t3Process.HasExited)
@@ -53,9 +53,9 @@ public sealed class ProcessManager : IProcessManager
         var cfg = _config.Current;
         try
         {
-            var psi = CreateShellStartInfo("t3", "--host 0.0.0.0 --port 65111");
+            var psi = CreateShellStartInfo("t3", "--host 0.0.0.0 --port 65110");
 
-            _log.LogInformation("Запуск процесса: t3 --host 0.0.0.0 --port 65111");
+            _log.LogInformation("Запуск процесса: t3 --host 0.0.0.0 --port 65110");
             var proc = Process.Start(psi)!;
 
             lock (_lock)
