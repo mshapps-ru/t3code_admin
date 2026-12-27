@@ -22,6 +22,12 @@ public sealed class T3Config
     /// По умолчанию false — браузер не открывается (передаётся флаг --no-browser).
     /// </summary>
     public bool OpenBrowser { get; set; } = false;
+
+    /// <summary>
+    /// Запускать ли t3 автоматически при старте T3Code Admin.
+    /// По умолчанию false — t3 запускается вручную (кнопка «Старт» на вкладке Home).
+    /// </summary>
+    public bool AutoStart { get; set; } = false;
 }
 
 /// <summary>Настройки HTTP-сервера админки.</summary>

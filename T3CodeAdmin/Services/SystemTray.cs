@@ -181,6 +181,13 @@ internal sealed class TraySettingsForm : Form
         Location = new Point(15, 24),
     };
 
+    private readonly CheckBox _autoStartT3Check = new()
+    {
+        AutoSize = true,
+        Text = "Запускать t3 при старте T3Code Admin",
+        Location = new Point(15, 50),
+    };
+
     private readonly Label _portsLabel = new() { AutoSize = true, Location = new Point(15, 26) };
     private readonly Label _hintLabel = new()
     {
@@ -210,23 +217,25 @@ internal sealed class TraySettingsForm : Form
         MinimizeBox = false;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(444, 282);
+        ClientSize = new Size(444, 310);
 
         // ---- Автозапуск ----
         var groupAuto = new GroupBox
         {
             Text = "Автозапуск",
             Location = new Point(12, 12),
-            Size = new Size(420, 56),
+            Size = new Size(420, 84),
         };
         _autoStartCheck.CheckedChanged += OnAutoStartChanged;
+        _autoStartT3Check.CheckedChanged += OnAutoStartT3Changed;
         groupAuto.Controls.Add(_autoStartCheck);
+        groupAuto.Controls.Add(_autoStartT3Check);
 
         // ---- Брандмауэр ----
         var groupFw = new GroupBox
         {
             Text = "Брандмауэр Windows",
-            Location = new Point(12, 76),
+            Location = new Point(12, 104),
             Size = new Size(420, 158),
         };
 
@@ -251,7 +260,7 @@ internal sealed class TraySettingsForm : Form
         var closeBtn = new Button
         {
             Text = "Закрыть",
-            Location = new Point(344, 242),
+            Location = new Point(344, 270),
             Size = new Size(88, 30),
         };
         closeBtn.Click += (_, _) => Close();
@@ -274,10 +283,32 @@ internal sealed class TraySettingsForm : Form
         try
         {
             _autoStartCheck.Checked = GetAutoStartValue() != null;
+            _autoStartT3Check.Checked = _config.Current.T3.AutoStart;
         }
         finally
         {
             _loading = false;
+        }
+    }
+
+    private void OnAutoStartT3Changed(object? sender, EventArgs e)
+    {
+        if (_loading) return;
+        _config.Current.T3.AutoStart = _autoStartT3Check.Checked;
+        // STA-поток с циклом сообщений не блокируем await-ом — сохраняем асинхронно.
+        _ = SaveT3AutoStartAsync();
+    }
+
+    private async Task SaveT3AutoStartAsync()
+    {
+        try
+        {
+            await _config.SaveAsync();
+            ShowStatus("Сохранено: автозапуск t3 " + (_autoStartT3Check.Checked ? "включён" : "выключён") + ".");
+        }
+        catch (Exception ex)
+        {
+            ShowStatus("Ошибка сохранения настроек: " + ex.Message);
         }
     }
 

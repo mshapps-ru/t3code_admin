@@ -27,6 +27,8 @@ builder.Services.AddSingleton<AdminRouter>();
 // резолвить по типу (нужно для RestartOnPortChanged при смене порта).
 builder.Services.AddSingleton<AdminHttpService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<AdminHttpService>());
+// Автозапуск t3 при старте админки (T3.AutoStart в config.json).
+builder.Services.AddHostedService<T3AutoStartService>();
 
 // Собираем хост до создания роутера: так получаем логгер и сервисы из провайдера.
 var host = builder.Build();
