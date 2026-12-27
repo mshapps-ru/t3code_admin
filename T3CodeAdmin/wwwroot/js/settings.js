@@ -1,7 +1,9 @@
 // Вкладка Settings — редактор config.json, настройки авторизации и порта.
 document.addEventListener('DOMContentLoaded', async () => {
   const usernameInput = document.getElementById('usernameInput');
+  const currentPasswordInput = document.getElementById('currentPasswordInput');
   const passwordInput = document.getElementById('passwordInput');
+  const confirmPasswordInput = document.getElementById('confirmPasswordInput');
   const portInput = document.getElementById('portInput');
   const configEditor = document.getElementById('configEditor');
 
@@ -64,14 +66,34 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   async function saveAuth() {
     const username = usernameInput.value.trim();
-    const password = passwordInput.value; // пусто => не менять пароль
+    const currentPassword = currentPasswordInput.value;
+    const newPassword = passwordInput.value; // пусто => пароль не меняем
+    const confirmPassword = confirmPasswordInput.value;
+
+    // Валидация перед отправкой.
+    if (newPassword || confirmPassword) {
+      if (!newPassword) {
+        alert('Введите новый пароль');
+        return;
+      }
+      if (newPassword !== confirmPassword) {
+        alert('Новый пароль и повтор не совпадают');
+        return;
+      }
+    }
+
     try {
-      const res = await api.post('/api/settings/save', { username, password });
-      if (res.ok && res.json) {
+      const res = await api.post('/api/settings/save', { username, currentPassword, newPassword });
+      const data = await safeJson(res);
+      if (res.ok && data && data.ok) {
         alert('Настройки сохранены');
+        currentPasswordInput.value = '';
         passwordInput.value = '';
+        confirmPasswordInput.value = '';
+        // Файл config.json изменился — обновим редактор.
+        loadConfigFile();
       } else {
-        alert('Ошибка сохранения: ' + (await safeJson(res).catch(() => '') || res.status));
+        alert('Ошибка сохранения: ' + ((data && data.error) || res.status));
       }
     } catch (e) {
       alert('Ошибка подключения к серверу');

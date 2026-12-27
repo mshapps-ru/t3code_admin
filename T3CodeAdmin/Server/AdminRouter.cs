@@ -9,6 +9,9 @@ namespace T3CodeAdmin.Server;
 /// <summary>Обработчик маршрутов админки (аутентификация, API, static-файлы).</summary>
 public sealed class AdminRouter
 {
+    /// <summary>Десериализация без учёта регистра (фронт шлёт camelCase-ключи).</summary>
+    private static readonly JsonSerializerOptions CaseInsensitiveJson = new(JsonSerializerDefaults.Web);
+
     private readonly ILogger<AdminRouter> _log;
     private readonly IAuthService _auth;
     private readonly IConfigService _config;
@@ -117,18 +120,33 @@ public sealed class AdminRouter
         try
         {
             using var doc = JsonDocument.Parse(request.Body);
-            settings = doc.RootElement.Deserialize<SaveSettings>();
+            // Варианты с учётом регистра: фронт отправляет username/currentPassword/newPassword,
+            // а в записи свойства с заглавной буквы — без этого привязка молча не срабатывает.
+            settings = doc.RootElement.Deserialize<SaveSettings>(CaseInsensitiveJson);
         }
         catch (Exception)
         {
             return HttpResponse.Json(400, new { error = "invalid request body" });
         }
 
-        if (!string.IsNullOrEmpty(settings.Username)) _config.Current.Auth.Username = settings.Username;
-        if (!string.IsNullOrEmpty(settings.Password))
+        if (settings == null)
+            return HttpResponse.Json(400, new { error = "invalid request body" });
+
+        if (!string.IsNullOrEmpty(settings.Username))
+            _config.Current.Auth.Username = settings.Username;
+
+        // Пароль меняем только если задан новый И верный текущий
+        // (если пароль не задан, текущий — пустая строка).
+        if (!string.IsNullOrEmpty(settings.NewPassword))
         {
-            _config.Current.Auth.PasswordHash = _auth.HashPassword(settings.Password);
-            _log.LogInformation("Пароль изменён и захеширован (SHA256)");
+            if (!_auth.VerifyHash(settings.CurrentPassword ?? "", _config.Current.Auth.PasswordHash))
+            {
+                _log.LogWarning("Попытка смены пароля с неверным текущим паролем");
+                return HttpResponse.Json(403, new { error = "Неверный текущий пароль" });
+            }
+
+            _config.Current.Auth.PasswordHash = _auth.HashPassword(settings.NewPassword);
+            _log.LogInformation("Пароль администратора изменён и захеширован (SHA256)");
         }
 
         try
@@ -292,5 +310,10 @@ public sealed class AdminRouter
         return q >= 0 ? p.Substring(0, q) : p;
     }
 
-    private record SaveSettings { public string? Username { get; init; } public string? Password { get; init; } }
+    private record SaveSettings
+    {
+        public string? Username { get; init; }
+        public string? CurrentPassword { get; init; }
+        public string? NewPassword { get; init; }
+    }
 }

@@ -50,10 +50,16 @@
       <div class="settings-card">
         <h2>Настройки авторизации</h2>
         <label>Имя пользователя
-          <input type="text" id="usernameInput" placeholder="admin" />
+          <input type="text" id="usernameInput" placeholder="admin" autocomplete="username" />
+        </label>
+        <label>Текущий пароль (если пароль не задан — оставьте пустым)
+          <input type="password" id="currentPasswordInput" autocomplete="current-password" />
         </label>
         <label>Новый пароль (оставьте пустым, чтобы не менять)
-          <input type="password" id="passwordInput" placeholder="(необязательно)" />
+          <input type="password" id="passwordInput" autocomplete="new-password" />
+        </label>
+        <label>Повторите новый пароль
+          <input type="password" id="confirmPasswordInput" autocomplete="new-password" />
         </label>
         <button id="saveAuthBtn" class="btn btn-primary">Сохранить</button>
       </div>
