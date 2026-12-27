@@ -1,0 +1,13 @@
+{
+  "Auth": {
+    "Username": "admin",
+    "PasswordHash": ""
+  },
+  "Server": {
+    "Port": 7779
+  },
+  "T3Process": {
+    "Pid": 0,
+    "IsRunning": false
+  }
+}

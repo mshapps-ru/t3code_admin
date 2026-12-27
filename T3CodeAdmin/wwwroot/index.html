@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>T3Code Admin</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <h1>T3Code Admin</h1>
+    <button id="exitBtn" class="btn btn-exit">Exit</button>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="home">Home</button>
+    <button class="tab" data-tab="settings">Settings</button>
+  </nav>
+
+  <main>
+    <!-- Вкладка Home -->
+    <section id="tab-home" class="panel active">
+      <div class="controls">
+        <button id="startBtn" class="btn btn-start">Старт</button>
+        <button id="stopBtn" class="btn btn-stop">Стоп</button>
+        <button id="updateBtn" class="btn btn-update">Обновить</button>
+      </div>
+
+      <div class="statusbar">
+        <span id="statusText" class="badge">Stopped</span>
+        <span id="pidText" class="muted">PID: —</span>
+      </div>
+
+      <label class="field-label">Логи (stdout/stderr)</label>
+      <pre id="logArea" class="logarea"></pre>
+    </section>
+
+    <!-- Вкладка Settings -->
+    <section id="tab-settings" class="panel">
+      <div class="settings-card">
+        <h2>Настройки авторизации</h2>
+        <label>Имя пользователя
+          <input type="text" id="usernameInput" placeholder="admin" />
+        </label>
+        <label>Новый пароль (оставьте пустым, чтобы не менять)
+          <input type="password" id="passwordInput" placeholder="(необязательно)" />
+        </label>
+        <button id="saveAuthBtn" class="btn btn-primary">Сохранить</button>
+      </div>
+
+      <div class="settings-card">
+        <h2>Настройки сервера</h2>
+        <label>Порт админки (по умолчанию 7779)
+          <input type="number" id="portInput" min="1" max="65535" placeholder="7779" />
+        </label>
+        <button id="savePortBtn" class="btn btn-primary">Сохранить</button>
+      </div>
+    </section>
+  </main>
+
+  <script src="/js/auth.js"></script>
+  <script src="/js/home.js"></script>
+  <script src="/js/settings.js"></script>
+</body>
+</html>

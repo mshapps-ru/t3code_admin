@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>T3Code Admin — Вход</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body class="login-body">
+  <div class="login-card">
+    <h1>T3Code Admin</h1>
+    <p class="subtitle">Вход в админку</p>
+
+    <label>Имя пользователя
+      <input type="text" id="usernameInput" autocomplete="username" placeholder="admin" />
+    </label>
+    <label>Пароль
+      <input type="password" id="passwordInput" autocomplete="current-password" placeholder="••••••••" />
+    </label>
+
+    <button id="loginBtn" class="btn btn-primary block">Войти</button>
+    <p id="errorMsg" class="error"></p>
+  </div>
+
+  <script src="/js/auth.js"></script>
+  <script>
+    document.getElementById('loginBtn').addEventListener('click', async () => {
+      const username = document.getElementById('usernameInput').value.trim();
+      const password = document.getElementById('passwordInput').value;
+      const errEl = document.getElementById('errorMsg');
+      errEl.textContent = '';
+
+      try {
+        const res = await api.post('/login', { username, password });
+        // Успех — 200 + Set-Cookie (тело пустое); ошибка — 401.
+        if (res.ok) {
+          window.location.href = '/';
+        } else {
+          errEl.textContent = 'Неверный логин или пароль';
+        }
+      } catch (e) {
+        errEl.textContent = 'Ошибка подключения к серверу';
+      }
+    });
+
+    // Enter для входа.
+    document.getElementById('passwordInput').addEventListener('keydown', e => {
+      if (e.key === 'Enter') document.getElementById('loginBtn').click();
+    });
+  </script>
+</body>
+</html>
