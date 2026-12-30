@@ -1,33 +1,88 @@
-# Installation & Deployment
+# Установка и запуск
 
-T3CodeAdmin is a .NET 8 Windows service. The following steps assume you have the .NET SDK installed.
+T3CodeAdmin — оконное Windows-приложение (.NET 10, `net10.0-windows`, WinExe).
+Активный проект — в папке [`T3CodeAdmin/`](../T3CodeAdmin/); файлы в корне репозитория —
+легаси-версия (см. README).
 
-## Build
-```bash
-# From project root
-dotnet publish -c Release -o ./publish
-```
-The `publish` folder contains all binaries and dependencies.
+## Требования
 
-## Register as a Windows Service
-Use either the built‑in `sc.exe` or the legacy `InstallUtil`. Example with `sc`:
+* Windows 10/11
+* [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) — только для сборки;
+  для запуска готового приложения SDK не нужен
+* Для обновления t3 (кнопка «Обновить») — установленный Node.js/npm
+
+## Сборка
+
 ```powershell
-# Create service pointing to the executable
-$exe = "$(Get-Location)\publish\T3CodeAdmin.exe"
-sc create T3CodeAdmin binPath= "$exe" start= auto
-```
-You may also set the working directory by adding `obj=...` if required.
+# Debug-сборка
+dotnet build T3CodeAdmin/T3CodeAdmin.csproj
 
-## Start / Stop
-```powershell
-# Start service
-sc start T3CodeAdmin
-# Stop service
-sc stop T3CodeAdmin
-```
-The service logs to the Windows Event Log under the source **T3CodeAdmin**.
+# Release-сборка
+dotnet build T3CodeAdmin/T3CodeAdmin.csproj -c Release
 
-## Uninstall
-```powershell
-sc delete T3CodeAdmin
+# Публикация (portable; config.json и wwwroot копируются рядом с exe)
+dotnet publish T3CodeAdmin/T3CodeAdmin.csproj -c Release -o ./publish
 ```
+
+Готовые файлы — в `T3CodeAdmin/bin/Release/net10.0-windows/` (или в папке `publish`).
+Исполняемый файл называется **`T3CodeAdmin.exe.exe`** (имя задано в csproj:
+`<AssemblyName>T3CodeAdmin.exe</AssemblyName>`, поэтому apphost получает двойное
+расширение — это нормально).
+
+> Не запускайте `dotnet build` из корня репозитория — легаси-файлы в корне дают
+> ошибки CS0101 (дублирование типов).
+
+## Запуск
+
+```powershell
+.\T3CodeAdmin\bin\Release\net10.0-windows\T3CodeAdmin.exe.exe
+```
+
+* Приложение оконное (консольного окна нет), значок появляется в системном трее
+  возле часов.
+* `config.json` и `wwwroot` должны лежать рядом с exe.
+* Админка: `http://localhost:7779` (порт — `server.port` в config.json).
+* Аргумент `--tray-settings` — сразу открыть окно настроек трея (пригодится, если
+  значок спрятан в overflow-область трея).
+
+### Меню трея
+
+* **Настройки** — окно настроек (автозапуск, t3, брандмауэр);
+* **Открыть T3Code Admin** — открыть админку в дефолтном браузере
+  (`http://localhost:{server.port}`);
+* **Открыть T3Code** — открыть t3 в дефолтном браузере (`http://localhost:{t3.port}`);
+* **Выход** — остановить приложение (t3 при этом останавливается автоматически).
+
+Двойной клик по значку также открывает настройки.
+
+## Автозапуск при входе в Windows
+
+В окне настроек трея включите «Автозапуск при входе в Windows» — приложение запишет
+себя в реестр: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, параметр
+`T3CodeAdmin` (путь к exe). Снятие флажка удаляет параметр.
+
+Режим службы Windows **не** реализован — приложение работает только как обычный
+процесс пользователя.
+
+## Правила брандмауэра
+
+В окне настроек трея — кнопки «Добавить правила» / «Удалить правила»
+(`netsh advfirewall`, нужны права администратора). Для портов `server.port` и `t3.port`
+создаются входящие разрешающие TCP-правила с именами «T3Code Admin» и «T3 Code».
+Перед повторным применением старое правило с тем же именем удаляется (без дубликатов
+при смене порта).
+
+## Логи
+
+* **`T3CodeAdmin.log`** рядом с exe — диагностика приложения (уровни Information и
+  выше). Ротация: при превышении 1 МБ файл переносится в `T3CodeAdmin.log.old`.
+* stdout/stderr процесса t3 буферизуются **в памяти** (до 500 последних строк) и
+  показываются во вкладке Home (GET `/api/log`); после перезапуска приложения буфер
+  очищается.
+
+## Остановка и удаление
+
+* Остановка: «Выход» в меню трея или остановка процесса — t3 завершается
+  (`taskkill /F /T` по всему дереву процессов), чтобы не оставлять сироту на порту.
+* Удаление: закройте приложение, удалите папку с exe; при необходимости удалите
+  параметр автозапуска из реестра и правила брандмауэра (кнопка «Удалить правила»).

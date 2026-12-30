@@ -1,20 +1,48 @@
 # REST API
 
-All endpoints are relative to the configured host URL (`http://localhost:{port}`). The service expects JSON bodies for POST/PUT and returns JSON responses.
+Все маршруты относительны базовому адресу `http://localhost:{Server.Port}` (по умолчанию 7779).
+Тела запросов и ответов — JSON (кроме статических файлов).
 
-| Method | Path | Description | Auth |
-|--------|------|-------------|-------|
-| **GET** | `/api/config` | Retrieve current configuration (auth username, server port, PID & running flag). | **Yes** |
-| **POST** | `/api/config` | Update configuration. Body may contain `authUsername`, `newPassword`, and/or `serverPort`. | **Yes** |
-| **POST** | `/api/auth/login` | Authenticate user. Body is form‑urlencoded with `username` & `password`. Returns JSON `{success:true, token}` on success.| No (public) |
-| **POST** | `/api/auth/logout` | Invalidate session token. | **Yes** |
-| **POST** | `/api/process/start` | Start T3 process. | **Yes** |
-| **POST** | `/api/process/stop` | Stop T3 process. | **Yes** |
-| **POST** | `/api/process/update` | Run an update command against the running T3 instance and return its stdout. | **Yes** |
-| **GET** | `/api/process/status` | Return `{isRunning, pid}` of T3. | **Yes** |
+## Аутентификация
 
-### Authentication Header
-For protected routes you must include: `X-Session-Token: <token>`.
+Единственный способ входа — cookie **`T3Token`** (флаг `HttpOnly; SameSite=Strict`),
+которая выдаётся при успешном `POST /login`. Все маршруты, кроме входа и статических
+файлов, требуют валидной cookie-сессии; без неё сервер отвечает 302 на `/login`.
+Заголовок `X-Session-Token` не используется.
 
-### Error Responses
-On failure the service returns a JSON payload `{success:false, error:"message"}` with appropriate HTTP status codes (400‑500). For unauthorized access, 401 is returned.
+## Публичные маршруты
+
+| Метод | Путь | Описание |
+|-------|------|----------|
+| GET | `/login` | Страница входа (`login.html`) |
+| POST | `/login` | Вход. Тело: `{"username": "...", "password": "***"}`. Успех — 200 + `Set-Cookie: T3Token=***; ошибка — 401 `{"error": "invalid username or password"}` |
+| GET | `/index.html`, `/css/*`, `/js/*` | Статические файлы (`wwwroot`) |
+
+## Дашборд
+
+| Метод | Путь | Описание |
+|-------|------|----------|
+| GET | `/` | Дашборд (`index.html`, требует авторизацию) |
+
+## API
+
+| Метод | Путь | Описание | Успех |
+|-------|------|----------|-------|
+| GET | `/api/status` | Состояние t3 | `{"running": <bool>, "pid": <int>}` |
+| GET | `/api/log` | Последние строки stdout/stderr t3 (до 500) | массив строк `["...", "..."]` |
+| POST | `/api/logout` | Завершить сессию | 302 на `/login` |
+| POST | `/api/start` | Запустить t3 (`t3 --host 0.0.0.0 --port {T3.Port} [--no-browser]`) | `{"ok": true}` |
+| POST | `/api/stop` | Остановить t3 (`taskkill /F /T` по PID) | `{"ok": true}` |
+| POST | `/api/update` | Обновить глобальную установку (`npm install -g t3@latest`) | `{"ok": true}` |
+| GET | `/api/config` | Имя пользователя и порт админки | `{"username": "...", "port": <int>}` |
+| GET | `/api/config/file` | Сырой текст config.json (для редактора) | `{"content": "..."}` |
+| POST | `/api/config/file` | Сохранить config.json из редактора. Тело: `{"content": "..."}`. Валидируется (известные секции, порты 1–65535); при смене `server.port` сервер пересобирается на новом порту | `{"ok": true, "username": "...", "port": <int>, "restarted": <bool>}` |
+| POST | `/api/settings/save` | Смена логина/пароля. Тело: `{"username": "...", "currentPassword": "...", "newPassword": "***"}` (пустой `newPassword` — пароль не менять; `currentPassword` должен совпадать с текущим) | `{"ok": true, "username": "..."}` |
+| POST | `/api/server/port` | Сменить порт админки. Тело: `{"port": <int 1–65535>}`. Сервер перезапускается на новом порту | `{"ok": true, "port": <int>}` |
+
+## Ошибки
+
+При ошибке возвращается JSON `{"error": "сообщение"}` с кодом 400 (некорректное тело
+запроса / невалидный config.json), 401 (неверный логин/пароль), 403 (неверный текущий
+пароль при смене), 404 (маршрут не найден) или 500 (внутренняя ошибка, например команда
+завершилась с ошибкой).

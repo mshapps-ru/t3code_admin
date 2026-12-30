@@ -1,40 +1,62 @@
-# Architecture Overview
+# Архитектура
 
-T3CodeAdmin is structured as a classic *hosted service* pattern in .NET 8.
+T3CodeAdmin — оконное приложение (.NET 10, `net10.0-windows`, WinExe + WinForms для трея)
+**без ASP.NET Core/Kestrel**: собственный минимальный HTTP-сервер на `TcpListener`.
+Активный проект находится в папке [`T3CodeAdmin/`](../T3CodeAdmin/); файлы в корне репозитория —
+легаси-версия (см. README).
 
-## Key Components
+## Компоненты
 
-| Component | Responsibility |
+| Компонент | Ответственность |
 |-----------|----------------|
-| **Program.cs** | Builds the host, registers services and starts the Windows service. It also ensures `config.json` exists and generates an initial password hash if missing.
-| **HostedServices/WebHostService.cs** | Implements `IHostedService`. On start it spins up a secondary `IHost` that runs an ASP.NET Core Web API on the configured port. The web host is disposed when the service stops.
-| **Models/** | POCO classes representing the application configuration (`AppConfig`, `AuthConfig`, `ServerConfig`, `T3ProcessConfig`).
-| **Services/** | *AuthService* – handles password hashing, session tokens and validation.
-| | *ConfigService* – loads/saves `config.json`.
-| | *ProcessManager* – orchestrates the external T3 process (start/stop/update).
-| **wwwroot** | Static files served by the web host: CSS, JavaScript and HTML pages for login and dashboard.
+| **Program.cs** | Сборка Generic Host, регистрация сервисов в DI, инициализация файлового лога, запуск системного трея, регистрация обработчика останова (остановка t3 с таймаутом 5 с) |
+| **HostedServices/AdminHttpService.cs** | `BackgroundService`: жизненный цикл HTTP-сервера. Загружает конфиг, слушает `Server.Port`, пересобирает сервер при смене порта, автоматически повторяет запуск при занятом порту |
+| **HostedServices/T3AutoStartService.cs** | `BackgroundService` одноразового действия: если в config.json включён `T3.AutoStart`, запускает t3 при старте приложения. Пропускает запуск, если процесс с сохранённым PID жив или порт t3 занят |
+| **Server/HttpServer.cs** | Минимальный HTTP/1.1 сервер на `TcpListener`: приём соединений, обработка до 200 запросов на соединение (keep-alive), корректная остановка с принудительным закрытием живых соединений |
+| **Server/AdminRouter.cs** | Маршрутизация: статика из `wwwroot`, вход, проверка cookie-сессии, API-эндпоинты, формирование JSON-ответов, перезапуск сервера при смене порта |
+| **Services/ConfigService.cs** | Загрузка/сохранение `config.json` рядом с exe; валидация JSON при сохранении из редактора (`ReplaceAsync`): известные секции, диапазоны портов |
+| **Services/AuthService.cs** | Хеширование пароля (SHA256, hex, без соли), in-memory хранилище сессионных токенов (`ConcurrentDictionary`, срок жизни 12 часов) |
+| **Services/ProcessManager.cs** | Управление процессом t3: запуск (`t3 --host 0.0.0.0 --port {T3.Port} [--no-browser]`), остановка (`taskkill /F /T` — всё дерево процессов), npm-обновление (`npm install -g t3@latest`), буфер логов stdout/stderr в памяти |
+| **Services/SystemTray.cs** | Значок в системном трее на отдельном STA-потоке: меню «Настройки» / «Открыть T3Code Admin» / «Открыть T3Code» / «Выход»; окно настроек трея (автозапуск при входе в Windows через реестр, автозапуск t3, правила брандмауэра через netsh) |
+| **Services/Logging.cs** | `ConsoleLog` — безопасная запись в консоль (у WinExe её может не быть); `FileLog` — файл `T3CodeAdmin.log` рядом с exe с ротацией при 1 МБ в `.old`; `FileLoggerProvider` — провайдер `ILogger` в файловый лог |
+| **Models/** | `AppConfig`, `AuthConfig`, `ServerConfig`, `T3Config`, `T3ProcessConfig` — соответствие структуре config.json |
+| **wwwroot/** | Статика: `login.html` (вход), `index.html` (дашборд, вкладки Home/Settings), `css/style.css`, `js/` (API-клиент, логика вкладок) |
 
-## Flow of Requests
+## Поток запроса
 
-1. The Windows service starts `WebHostService` which creates an ASP.NET Core pipeline.
-2. Incoming HTTP requests hit the custom middleware chain defined in `Startup.Configure`. This includes:
-   * Authentication guard for protected routes.
-   * Static file serving.
-   * Route handlers for `/api/*` endpoints.
-3. Each handler calls into the relevant service (`AuthService`, `ConfigService`, or `ProcessManager`).
-4. Responses are returned as JSON (except static files which return HTML/CSS/JS).
+1. `TcpListener` принимает соединение; каждое обрабатывается в отдельной задаче
+   (`HandleConnection`: чтение HTTP/1.1-запросов до 200 на соединение).
+2. `AdminRouter.Handle` нормализует путь (срезает query-string) и раздаёт:
+   * статические файлы `/index.html`, `/css/*`, `/js/*` (GET, без авторизации, с защитой
+     от выхода за пределы wwwroot);
+   * `/login` — GET отдаёт страницу входа, POST выполняет вход;
+   * остальные маршруты требуют валидной cookie-сессии, иначе — 302 на `/login`;
+   * `/api/*` — JSON-эндпоинты (см. [api.md](api.md)).
+3. Ответы формируются как `HttpResponse` (JSON со `Content-Length` или статический файл).
 
-## Configuration Persistence
+## Состояние и персистентность
 
-- The configuration file is located at the application root: `config.json`.
-- It contains three sections:
-  * **auth** – username, password hash.
-  * **server** – listening port.
-  * **t3Process** – PID and running flag.
-- On first run a default admin account (`admin`) with the password hash is generated if `PasswordHash` is empty.
+* Конфигурация — `config.json` рядом с exe; загружается один раз при старте
+  (`reloadOnChange` не используется). Ручная правка файла на работающем приложении
+  не подхватывается.
+* Сессионные токены и буфер логов t3 хранятся **в памяти процесса**: при перезапуске
+  приложения все сессии сбрасываются, а буфер логов начинается заново.
+* `T3Process` (PID, флаг запуска) — состояние времени выполнения; приложение само
+  поддерживает его в config.json при запуске/остановке t3.
 
-## Security Considerations
+## Останов
 
-- Session tokens are stored in memory per service instance. They expire after 30 minutes of inactivity.
-- The API requires an `X‑Session‑Token` header for all protected routes.
-- Passwords are hashed using SHA‑256; the hash is stored in plain text (no salt) which is acceptable for a local service but not recommended for public deployments.
+При выходе из приложения (Exit в меню трея, Ctrl+C, остановка хоста):
+1. t3 останавливается (`taskkill /F /T` по дереву процессов, ожидание до 5 с),
+   чтобы не оставлять сироту, занимающую порт;
+2. HTTP-сервер закрывает listener и все живые соединения.
+
+## Безопасность
+
+* Пароль хранится как SHA256-хеш в hex **без соли** (допустимо для локального сервиса,
+  не рекомендуется для публичного). Пустой хеш означает «пароль не задан» — вход
+  разрешён с пустым паролем.
+* Сессионный токен — 16 случайных байт в hex; cookie `T3Token` выдаётся с флагами
+  `HttpOnly; SameSite=Strict`.
+* Статика (`/index.html`, `/css/*`, `/js/*`) отдаётся без авторизации; все защищённые
+  маршруты требуют валидный токен. Ролей и разграничения прав нет — один администратор.

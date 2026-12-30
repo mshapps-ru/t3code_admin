@@ -1,16 +1,24 @@
-# Configuration File (`config.json`)
+# Конфигурация (`config.json`)
 
-The service uses a single JSON file for all settings. It is located at the application root (next to `T3CodeAdmin.exe`).
+Единственный файл настроек приложения. Лежит **рядом с исполняемым файлом**
+(`AppContext.BaseDirectory`) и загружается при старте. Формат — JSON; ключи
+связываются регистронезависимо (фронт и API используют camelCase).
 
-## Structure
+## Структура
+
 ```json
 {
   "auth": {
     "username": "admin",
-    "passwordHash": "<sha256 hex>"
+    "passwordHash": ""
   },
   "server": {
-    "port": 5000
+    "port": 7779
+  },
+  "t3": {
+    "port": 65110,
+    "openBrowser": false,
+    "autoStart": false
   },
   "t3Process": {
     "pid": 0,
@@ -18,22 +26,43 @@ The service uses a single JSON file for all settings. It is located at the appli
   }
 }
 ```
-* **auth** – credentials for the web UI.
-  * `username` is plain text.
-  * `passwordHash` stores a SHA‑256 hash of the password. The service generates this on first run if it is empty.
-* **server** – network configuration.
-  * `port`: HTTP listener port (1‑65535).
-* **t3Process** – state used for UI display.
-  * `pid`: process ID of the running T3 instance, or `0` when stopped.
-  * `isRunning`: flag derived from whether the PID corresponds to an active process.
 
-## Modifying Settings
-The API `/api/config` accepts a JSON body with any subset of fields:
-```json
-{
-  "authUsername": "newuser",          // optional
-  "newPassword": "newpass",           // optional – stored as hash
-  "serverPort": 8080                   // optional
-}
-```
-Only provided values are updated; the rest remain unchanged.
+* **auth** — учётные данные админки.
+  * `username` — имя пользователя (по умолчанию `admin`; отображается в UI).
+  * `passwordHash` — SHA256-хеш пароля в hex без соли. Пустая строка — пароль не задан
+    (вход с пустым паролем). Меняется через UI (вкладка Settings) или редактор config.json;
+    вручную хеш считать не нужно.
+* **server** — HTTP-сервер админки.
+  * `port` — порт (1–65535), по умолчанию **7779**. Смена через UI или редактор
+    перезапускает сервер на новом порту без перезапуска приложения.
+* **t3** — параметры процесса t3.
+  * `port` — порт запуска t3 (1–65535), по умолчанию **65110**; передаётся в
+    `t3 --host 0.0.0.0 --port <port>`.
+  * `openBrowser` — если `false` (по умолчанию), t3 запускается с флагом `--no-browser`
+    (не открывает дефолтный браузер с pairing-URL).
+  * `autoStart` — запускать ли t3 автоматически при старте T3Code Admin (по умолчанию
+    `false`). Управляется также чекбоксом «Запускать t3 при старте T3Code Admin»
+    в окне настроек трея.
+* **t3Process** — состояние времени выполнения (PID запущенного t3 и флаг запуска).
+  Заполняется приложением автоматически; при сохранении через редактор значение
+  из памяти сохраняется, чтобы правка файла не рассогласовывала учёт процесса.
+
+## Валидация (редактор config.json, POST /api/config/file)
+
+При сохранении через вкладку Settings файл проверяется:
+
+1. корректный JSON-объект;
+2. только известные секции верхнего уровня: `auth`, `server`, `t3`, `t3Process`
+   (регистронезависимо; неизвестные секции — ошибка, чтобы опечатки не проглатывались молча);
+3. `server.port` и `t3.port` в диапазоне 1–65535.
+
+При ошибке возвращается 400 с описанием, файл не изменяется.
+
+## Как менять настройки
+
+* **Через UI** (рекомендуется): вкладка Settings — редактор config.json, логин/пароль,
+  порт; окно настроек трея — автозапуск при входе в Windows, автозапуск t3, правила
+  брандмауэра.
+* **Вручную**: файл читается один раз при старте (`reloadOnChange` не используется),
+  поэтому правьте config.json у запущенного приложения бессмысленно — сначала остановите
+  приложение, затем отредактируйте файл и запустите снова.

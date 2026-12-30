@@ -1,14 +1,46 @@
-# Authentication Flow
+# Аутентификация
 
-1. **Login** – POST `/api/auth/login` with form‑encoded body `username=&password=`.
-   * On success a JWT‑style session token is returned in JSON `{success:true, token}`.
-   * The token is stored client‑side (e.g., localStorage) and sent on subsequent requests via the header `X-Session-Token`.
+## 1. Вход
 
-2. **Middleware** – Every request to `/api/*` except login/logout goes through an authentication guard in `Startup.Configure`:
-   * Reads `X-Session-Token`.
-   * Validates it against an in‑memory dictionary (`ConcurrentDictionary<string, DateTime>`).
-   * Tokens expire after 30 minutes of inactivity; a new expiry is set on each valid request.
+**POST `/login`** с JSON-телом `{"username": "...", "password": "***"}`
+(страница входа — `GET /login`, отдаёт `login.html`).
 
-3. **Logout** – POST `/api/auth/logout`. The token is removed from memory and the client should discard it.
+* Пароль сверяется с `auth.passwordHash` из config.json: хеш **SHA256 в hex без соли**
+  (`Convert.ToHexString`, сравнение регистронезависимое).
+* Пустой хеш означает «пароль не задан»: в этом случае вход разрешён с пустым паролем.
+  Пароль задаётся через вкладку Settings (поле «Новый пароль») или через редактор config.json.
+* Имя пользователя из тела запроса **не сверяется** с `auth.username` — оно
+  используется только для записи в лог; проверка идёт лишь по паролю.
 
-The service does not support token refresh or role‑based access; all authenticated users have full privileges.
+Успех: **200** и cookie `Set-Cookie: T3Token=***; Path=/; HttpOnly; SameSite=Strict`.
+Ошибка: **401** `{"error": "invalid username or password"}`.
+
+## 2. Сессионный токен
+
+* Токен — 16 случайных байт в нижнем hex-представлении (`RandomNumberGenerator`).
+* Хранится **в памяти процесса** (`ConcurrentDictionary<token, UTC-время-истечения>`),
+  срок жизни — **12 часов** от выдачи. Обновления срока жизни при активном использовании нет.
+* При перезапуске приложения все токены становятся недействительны.
+
+## 3. Проверка запросов
+
+Каждый маршрут, кроме `/login` и статики (`/index.html`, `/css/*`, `/js/*`),
+проверяет cookie `T3Token`:
+
+* токен найден и не истёк → запрос выполняется;
+* иначе → **302** на `/login` (для API-клиента это означает редирект на страницу входа;
+  фронт отправляет запросы с `credentials: 'include'`, cookie подставляется браузером).
+
+## 4. Выход
+
+**POST `/api/logout`** — токен удаляется из хранилища, сервер отвечает 302 на `/login`.
+Кнопка Exit в дашборде выполняет этот запрос и переходит на `/` (без сессии — редирект
+на вход).
+
+## Ограничения
+
+* Ролей и разграничения прав нет: один администратор, полный доступ.
+* Обновления (refresh) токенов нет — по истечении 12 часов требуется повторный вход.
+* HTTPS не поддерживается: сервер слушает `IPAddress.Any` по HTTP. Для доступа
+  извне используйте правила брандмауэра (окно настроек трея) или туннель/Reverse-proxy
+  на своей стороне.
