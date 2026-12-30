@@ -56,6 +56,8 @@ public static class SystemTrayManager
             ConsoleLog.Write("[tray] создание значка...");
             using var menu = new ContextMenuStrip();
             menu.Items.Add("Настройки", null, (_, _) => OpenSettings());
+            menu.Items.Add("Открыть T3Code Admin", null, (_, _) => OpenUrlInBrowser(_config!.Current.Server.Port));
+            menu.Items.Add("Открыть T3Code", null, (_, _) => OpenUrlInBrowser(_config!.Current.T3.Port));
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Выход", null, (_, _) => Exit(lifetime));
             menu.Opening += (_, _) => ConsoleLog.Write("[tray] меню открыто");
@@ -121,6 +123,24 @@ public static class SystemTrayManager
         };
         _settingsForm = form;
         form.Show();
+    }
+
+    /// <summary>
+    /// Открывает адрес http://localhost:{порт} в дефолтном браузере.
+    /// Порт читается из текущей конфигурации в момент клика (учитывает её изменения).
+    /// </summary>
+    private static void OpenUrlInBrowser(int port)
+    {
+        var url = $"http://localhost:{port}";
+        try
+        {
+            Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
+            ConsoleLog.Write($"[tray] открытие браузера: {url}");
+        }
+        catch (Exception ex)
+        {
+            ConsoleLog.Write($"[tray] не удалось открыть браузер ({url}): {ex.Message}");
+        }
     }
 
     private static void Exit(IHostApplicationLifetime lifetime)
